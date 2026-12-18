@@ -46,6 +46,21 @@ export const name = 'dsh-longing'
 export const inject = []
 export const Config = ConfigSchema
 
+function toolOutput() {
+  return {
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
+        ok: { type: 'boolean' },
+        text: { type: 'string' },
+        error: { type: 'string' },
+      },
+    },
+    render: (_args, value) => String(value?.text ?? (value?.ok ? '已执行' : '执行失败')),
+  }
+}
+
 /**
  * 状态键：只存状态文件，绝不出现在「面板配置」里。
  * 1.0.0 把它们也当成可写配置，于是面板「保存设置」会把当时的状态快照写进
@@ -1589,6 +1604,7 @@ export function apply(ctx, configIn) {
           },
           required: ['action'],
         },
+        output: toolOutput(),
         async execute(args, exec) {
           const action = String(args?.action ?? 'get')
           const isOwner = settings().ownerOnly === false || ownerSessionAllowed(exec)

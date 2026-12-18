@@ -112,6 +112,18 @@ test('enum 里每个 action 都有自己的返回，不落到七维摘要', asyn
   }
 })
 
+test('工具注册契约必须带 output schema/render', () => {
+  const { tools } = boot()
+  const registered = tools.filter((t) => t.parameters)
+  assert.ok(registered.length >= 1)
+  for (const tool of registered) {
+    assert.equal(tool.output?.schema?.type, 'object')
+    assert.equal(tool.output?.schema?.properties?.ok?.type, 'boolean')
+    assert.equal(typeof tool.output?.render, 'function')
+    assert.equal(tool.output.render({}, { ok: true, text: 'ok' }), 'ok')
+  }
+})
+
 // ── 2. recall 全链路 ──
 
 test('recall：空日记时给出可读的空结果，不是摘要', async () => {
