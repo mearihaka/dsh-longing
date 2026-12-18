@@ -254,7 +254,16 @@ export const ConfigSchema = Schema.object({
   feelStaleHours: Schema.number().min(1).max(72).default(6)
     .description('超过几小时的自述不再注入（陈旧心理不冒充当下）'),
   feelDriftMin: Schema.number().min(1).max(50).default(8)
+
     .description('任一维和上次自述时比变化超过这个值，才提示「和刚才不一样了」'),
+
+  // ── 内置 longingnote（v1.17.0）：进/出两条通道 ──
+  noteEnabled: Schema.boolean().default(true)
+    .description('内置 longingnote：监听真人输入（session 事件 + ~/qq-bridge/state/qq-activity.log）并把欲望块注入 system prompt。关掉退回旧行为'),
+  noteInjectIntervalMin: Schema.number().min(1).max(60).default(8)
+    .description('欲望块刷新/注入的最小间隔（分钟）。间隔内复用同一份快照，不会每轮都在变'),
+  qqActivityPath: Schema.string().default('')
+    .description('QQ bridge 活动日志路径；留空 = ~/qq-bridge/state/qq-activity.log（也可用 QQ_BRIDGE_ACTIVITY_LOG 环境变量）'),
   // pausedUntil 曾是这里的配置项，但运行时只认状态文件里的那一个（面板改它走 /api/pause），
   // 面板提交也会被 ALLOWED_KEYS 挡掉 —— 是个「看起来能配、坏了会误导人」的死键，删掉。
 
