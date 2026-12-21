@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## v1.17.1（修复：longing 工具结果内容块契约）
+
+execute 一直返回 `{ok, text}` 没错，坏的是 `output.render` —— 它返回了裸字符串。
+框架会把 render 的返回值直接当作 `tool/result` 消息的 `content`（必须是有类型的
+内容块数组），随后投影层 `contentHasImage(content)` 对它调 `.some`，字符串直接
+TypeError，工具一调就炸。
+
+- `toolOutput().render` 改回内容块：`[{ type: 'text', text }]`（meow-memory 等的标准写法）
+- 回归测试逐字复刻框架四步：schema 校验 → render → `createToolResultMessage` →
+  `content.some((b) => b.type === 'image')`；并用真实框架函数全链路验证通过
+## v1.17.0（内置 longingnote：进/出通道合并进本体）
+
+独立插件 dsh-longing-note 的两条通道合并进 dsh-longing 本体，装完即用，不再需要单独装 note 插件：
+
+- **进**：只把真正的人类输入喂给状态机 ——
+  session 事件里按 source.kind === 'user' 过滤（插件/合成注入/子代理一律不认），
+  QQ bridge 消息按标记拆包（快照只取 isOwner 且非自己、当前消息只认【管理员】），
+  并以 `~/qq-bridge/state/qq-activity.log` 为真实收发内容源（session 里的 bridge 消息
+  只做兜底，活动日志存在时交给日志监听，同一条消息不会记两次）；
+- **出**：欲望块经 dsh-system-prompt 注册表注入（`longing:desire-block` 段）+ pre-step
+  最末 user 消息通知。两者都不落盘，rollback / resume 永远不会被写坏；同一间隔内复用
+  同一份快照，不会每个 turn 数值都在跳。
+
+### 配置
+
+- `noteEnabled`（默认 true）：总开关，关掉退回 v1.16 行为；
+- `noteInjectIntervalMin`（默认 8）：欲望块刷新/注入的最小间隔（分钟）；
+- `qqActivityPath`（默认空）：活动日志路径覆盖（也可用 `QQ_BRIDGE_ACTIVITY_LOG` 环境变量）。
+
+### 兼容
+
+- 旧独立插件 `dsh-longing-note` 检测到 `globalThis.__dshLongingNoteBuiltIn` 会自动让位，
+  两个都装不会重复注入；
+- 通道插件只要继续调 `__dshLongingNote('owner', text)` 就不受影响。
+
+# CHANGELOG
+
+## v1.17.1（修复：longing 工具结果内容块契约）
+
+execute 一直返回 `{ok, text}` 没错，坏的是 `output.render` —— 它返回了裸字符串。
+框架会把 render 的返回值直接当作 `tool/result` 消息的 `content`（必须是有类型的
+内容块数组），随后投影层 `contentHasImage(content)` 对它调 `.some`，字符串直接
+TypeError，工具一调就炸。
+
+- `toolOutput().render` 改回内容块：`[{ type: 'text', text }]`（meow-memory 等的标准写法）
+- 回归测试逐字复刻框架四步：schema 校验 → render → `createToolResultMessage` →
+  `content.some((b) => b.type === 'image')`；并用真实框架函数全链路验证通过
 ## v1.16.0（内心自述层：她对七维读数自己命名，默认关）
 
 ### 是什么
@@ -491,3 +538,4 @@ reflect-wiring 10 / audit 18 / tool-dispatch 9 / config-keys 5 / audit-round2 8�
 quietHours / cooldownMin / urgeRepeatMin / initiateThreshold` 这批死键接上；
 新增 `__dshLongingProactive / MarkInitiate / PauseWord / ImageGate / MarkImage` 五个钩子；
 面板「主动行为」卡底部显示判据与原因。
+

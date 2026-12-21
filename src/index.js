@@ -24,6 +24,7 @@ import { imageGate, noteImage, noteInitiate, proactiveGate } from './proactive.j
 // 2026-11-18：内心自述的写入通道 —— 通道插件把（心：…）行交给 noteFeel 存档，
 // 下一轮 prompt.js 读回给她。存取全在 feel.js（纯函数），这里只挂全局钩子。
 import { noteFeel } from './feel.js'
+import { attachNote } from './note.js'
 // 2026-11-06：好奇心 + 自主搜索。心跳只调 tickCurio/shouldSearch（纯算术），
 // 真正发请求的只有 searchTopic 一处在 tick 里被 await 一次。
 import { CURIO_DEFAULTS, buildQuery, searchTopic, shouldSearch, tickCurio, toTopic } from './curio.js'
@@ -45,6 +46,27 @@ import {
 export const name = 'dsh-longing'
 export const inject = []
 export const Config = ConfigSchema
+
+function toolOutput() {
+  return {
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
+        ok: { type: 'boolean' },
+        text: { type: 'string' },
+        error: { type: 'string' },
+      },
+    },
+    // v1.17.1：render 必须返回内容块数组（[{ type: 'text', text }]），
+    // 不能返回裸字符串 —— 框架会把 render 的返回值直接当 tool/result 消息的 content，
+    // 后续 contentHasImage(content) 会对它调 .some，字符串会直接 TypeError。
+    render: (_args, value) => [{
+      type: 'text',
+      text: String(value?.text ?? (value?.ok ? '已执行' : '执行失败')),
+    }],
+  }
+}
 
 /**
  * 状态键：只存状态文件，绝不出现在「面板配置」里。
@@ -77,6 +99,8 @@ const NUM_KEYS = new Set([
   'feelMaxChars', 'feelInjectCount', 'feelStaleHours', 'feelDriftMin',
   // 2026-11-21：A06 的三个锚点参数 —— 复审计 N4 白名单测试抓出的漏网
   'anchorHalfLifeDays', 'anchorMinStrength', 'anchorMaxTotal',
+  // 2026-12-18（v1.17.0）：内置 longingnote 的旋钮 —— 不进来面板就改不动
+  'noteInjectIntervalMin',
 ])
 const BOOL_KEYS = new Set([
   'enabled', 'stealthInjection', 'autoInitiate', 'nsfwEnabled', 'nsfwImages', 'curveEnabled', 'presetsEnabled', 'voiceEnabled',
@@ -88,11 +112,15 @@ const BOOL_KEYS = new Set([
   'feelEnabled',
   // 2026-11-21：A06 的两个开关（同上）
   'autoEventEnabled', 'anchorEnabled',
+  // 2026-12-18（v1.17.0）：内置 longingnote 总开关
+  'noteEnabled',
 ])
 const STR_KEYS = new Set([
   'channels', 'peakWindow', 'activeHours', 'quietHours', 'sleepWindow', 'pauseWord', 'personaNote',
   'comfyBaseUrl', 'comfyLaunchScript', 'comfyLaunchAllowDir', 'statePath', 'migrateFrom', 'negBreakpoints',
   'personaName', 'toolName',
+  // 2026-12-18（v1.17.0）：QQ bridge 活动日志路径覆盖
+  'qqActivityPath',
   'curioTopics',
   'diaryProvider', 'diaryModel', 'diaryPersona',
   'ownerRef',
@@ -1072,9 +1100,10 @@ export function apply(ctx, configIn) {
     if (num(globalThis.__dshLongingGen) === myGen) globalThis.__dshLongingGen = myGen - 1
     clearInterval(comfyTimer)
     if (webTimer) clearTimeout(webTimer)
+    if (noteAttach) noteAttach.stop()
     if (toolTimer) clearTimeout(toolTimer)
     // 全局入口也要摘掉：不然热重载后通道插件还调着旧闭包，用过期 state 覆盖注入文件
-    for (const k of ['__dshDesireBlock', '__dshDesireBlocks', '__dshLongingNote', '__dshLongingEvent', '__dshLongingState', '__dshLongingProactive', '__dshLongingMarkInitiate', '__dshLongingPauseWord', '__dshLongingImageGate', '__dshLongingMarkImage', '__dshLongingNoteFeel', '__dshLongingRefresh', '__dshLongingDiary', '__dshLongingDiaryText', '__dshComfyUp', '__dshQqLastOwnerAt', '__dshLongingInternals', '__dshLongingBehavior']) {
+    for (const k of ['__dshDesireBlock', '__dshDesireBlocks', '__dshLongingNote', '__dshLongingEvent', '__dshLongingState', '__dshLongingProactive', '__dshLongingMarkInitiate', '__dshLongingPauseWord', '__dshLongingImageGate', '__dshLongingMarkImage', '__dshLongingNoteFeel', '__dshLongingRefresh', '__dshLongingDiary', '__dshLongingDiaryText', '__dshComfyUp', '__dshQqLastOwnerAt', '__dshLongingInternals', '__dshLongingBehavior', '__dshLongingNoteBuiltIn']) {
       try {
         delete globalThis[k]
       } catch {}
@@ -1589,6 +1618,7 @@ export function apply(ctx, configIn) {
           },
           required: ['action'],
         },
+        output: toolOutput(),
         async execute(args, exec) {
           const action = String(args?.action ?? 'get')
           const isOwner = settings().ownerOnly === false || ownerSessionAllowed(exec)
@@ -1768,4 +1798,25 @@ export function apply(ctx, configIn) {
   /** 心情日记：只读。通道插件想让她「提一句昨天」可以拿，但别主动刷屏。 */
   globalThis.__dshLongingDiary = (days = 3) => recentDiary(diary, days)
   globalThis.__dshLongingDiaryText = (days = 1) => recentDiary(diary, days).map(formatDay).join('\n\n')
+
+  // ── 2026-12-18（v1.17.0）：内置 longingnote ──
+  // 独立插件 dsh-longing-note 的进/出两条通道合并进本体：
+  //   进：session 事件里的真人输入 + ~/qq-bridge/state/qq-activity.log（QQ bridge 的真实内容源）
+  //   出：systemPrompt 变量/段 + pre-step 欲望通知（不落盘，rollback 安全）
+  // 配置里关掉（noteEnabled: false）就完全退回旧行为；独立插件检测到这个标记会自动让位。
+  let noteAttach = null
+  if (settings()?.noteEnabled !== false) {
+    try {
+      noteAttach = attachNote(ctx, {
+        note: (kind, text) => globalThis.__dshLongingNote?.(kind, text),
+        logger,
+        debug: settings()?.debugMode === true,
+        intervalMin: () => num(settings()?.noteInjectIntervalMin, 8),
+        activityPath: () => String(settings()?.qqActivityPath ?? '').trim(),
+      })
+      globalThis.__dshLongingNoteBuiltIn = true
+    } catch (e) {
+      logger.warn?.(`[dsh-longing] 内置 longingnote 挂载失败：${e?.message ?? e}`)
+    }
+  }
 }

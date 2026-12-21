@@ -112,6 +112,61 @@ test('enum 里每个 action 都有自己的返回，不落到七维摘要', asyn
   }
 })
 
+test('工具注册契约必须带 output schema/render', () => {
+  const { tools } = boot()
+  const registered = tools.filter((t) => t.parameters)
+  assert.ok(registered.length >= 1)
+  for (const tool of registered) {
+    assert.equal(tool.output?.schema?.type, 'object')
+    assert.equal(tool.output?.schema?.properties?.ok?.type, 'boolean')
+    assert.equal(typeof tool.output?.render, 'function')
+    const blocks = tool.output.render({}, { ok: true, text: 'ok' })
+    assert.deepEqual(blocks, [{ type: 'text', text: 'ok' }])
+  }
+})
+
+test('全链路：execute → schema 校验 → render → 仿真框架 tool/result 消息投影', async () => {
+  // 这条测试逐字复刻框架对工具结果的四步处理：
+  //   1. execute 返回值过 output.schema 校验（validateJsonSchemaValue）
+  //   2. output.render 把值变成内容块（tool/result 消息的 content）
+  //   3. 消息进入请求前，投影层先 contentHasImage(content) —— 对 content 调 .some
+  //   4. 逐块访问 block.type / block.text
+  // v1.17.0 的回归就是 render 返回了裸字符串，第 3 步直接 TypeError。
+  const { tools } = boot()
+  for (const tool of tools.filter((t) => t.parameters)) {
+    const r = await tool.execute({ action: 'get' })
+    assert.equal(r.ok, true)
+    const content = tool.output.render({ action: 'get' }, r)
+    assert.ok(Array.isArray(content), 'content 必须是块数组')
+    assert.doesNotThrow(() => content.some((b) => b.type === 'image'))
+    assert.doesNotThrow(() => content.some((b) => b.type === 'file'))
+    for (const block of content) {
+      assert.equal(block.type, 'text')
+      assert.equal(typeof block.text, 'string')
+      assert.ok(block.text.length > 0)
+    }
+    assert.match(content[0].text, /性欲 \d+/)
+  }
+})
+
+test('工具结果 render 必须返回内容块数组（框架对 content 调 .some 的链路契约）', () => {
+  const { tools } = boot()
+  for (const tool of tools.filter((t) => t.parameters)) {
+    for (const value of [{ ok: true, text: 'ok' }, { ok: true }, { ok: false, error: 'x' }]) {
+      const content = tool.output.render({}, value)
+      assert.ok(Array.isArray(content), `render 必须返回数组：${JSON.stringify(content)}`)
+      for (const block of content) {
+        assert.equal(block.type, 'text')
+        assert.equal(typeof block.text, 'string')
+      }
+      // 框架投影阶段对工具消息 content 做的第一件事就是 .some ——
+      // 这里逐字复刻 contentHasImage 的访问方式，字符串会在这一行 TypeError。
+      assert.doesNotThrow(() => content.some((b) => b.type === 'image'))
+    }
+  }
+})
+
+
 // ── 2. recall 全链路 ──
 
 test('recall：空日记时给出可读的空结果，不是摘要', async () => {
