@@ -273,13 +273,14 @@ test('调用方只给几个键，也要得到全部默认值', async () => {
   const { call } = boot() // boot 只传了 comfyEnabled / peakWindow
   const cfg = await call('GET', '/dsh-longing/api/config')
   const keys = Object.keys(cfg.json ?? {}).filter((k) => !k.startsWith('__'))
-  // schema 共 103 项（1.13.0 加 7 个 curio*，11-07 加 nsfwEnabled，11-08 加 10 个 diary*，
-  // 11-09 加 ownerRef），其中 8 项是「七维 + scene 的初始值」，属状态、API 不返回 → 95
-  // 2026-11-10（审计 A06）：加了 autoEventEnabled / anchorEnabled +
-  // 三个锚点参数，103 → 108，API 95 → 100
-  // 2026-11-21（v1.16.0）：内心自述层加 feelEnabled / feelMaxChars / feelInjectCount /
-  // feelStaleHours / feelDriftMin，GET /api/config 100 → 105（feelEnabled 公共版默认关）
-  assert.equal(keys.length, 104, `实际 ${keys.length} 项`)
+  // 历史账（2026-12-24 起不再手数）：schema 顶层键 - 8 个状态初始值（七维 + scene，API 不返回）。
+  // 以前这里写死数字（95 → 100 → 105 → 104…），每加一个键就得改一次断言，忘了改就红 ——
+  // 而且 config.js 里 A06 那 5 个键多缩进了一层，按缩进数键的口径永远数不齐。
+  // 现在直接调 schema 拿权威键数：加键不用改这里，同时还能抓「面板读不到的键」和
+  // 「API 混进状态键」两类回归。
+  const { ConfigSchema } = await import('../src/config.js')
+  const schemaCount = Object.keys(ConfigSchema({})).filter((k) => k !== '__').length
+  assert.equal(keys.length, schemaCount - 8, `实际 ${keys.length} 项，schema ${schemaCount} 项 - 8 个状态初始值 —— 有一键面板读不到或 schema 混进了非配置键`)
   assert.ok('personaName' in cfg.json && 'proactivePerHour' in cfg.json)
   assert.ok(!('lust' in cfg.json) && !('scene' in cfg.json), '状态键不该出现在配置接口里')
 })
